@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Emergency Response &amp; Ambulance Dispatch</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+<style>:root { color-scheme: dark; } body { margin: 0; background: #020617; color: #f1f5f9; }</style>
+</head>
+<body>
+<div id="root"><p style="padding:1rem">Loading… (an internet connection is needed the first time)</p></div>
+<script type="text/babel" data-presets="react">
+const { useState } = React;
+
+const Icon = ({ size = 24, className = "", children }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{children}</svg>
+);
+const Siren = (p) => <Icon {...p}><path d="M7 18v-6a5 5 0 0 1 10 0v6"/><path d="M5 21h14v-3H5zM12 2v2M4 5l2 2M20 5l-2 2M2 12h2M20 12h2"/></Icon>;
+const MapIcon = (p) => <Icon {...p}><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></Icon>;
+const Ambulance = (p) => <Icon {...p}><path d="M2 6h12v11H2zM14 10h4l4 4v3h-8M8 8v6M5 11h6"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></Icon>;
+const Hospital = (p) => <Icon {...p}><path d="M4 21V4h16v17M2 21h20M12 7v6M9 10h6M10 21v-4h4v4"/></Icon>;
+const BarChart3 = (p) => <Icon {...p}><path d="M3 3v18h18M8 17v-5M13 17V7M18 17v-8"/></Icon>;
+const RotateCcw = (p) => <Icon {...p}><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></Icon>;
+const X = (p) => <Icon {...p}><path d="M6 6l12 12M18 6L6 18"/></Icon>;
+
+/* ---------- Data structures and algorithms (ported from C++) ---------- */
+const INF = 1e9;
+class HashTable {
+  constructor(items) { this.b = Array.from({ length: 101 }, () => []); items.forEach((x, i) => this.put(x.id, i)); }
+  chain(k) { return this.b[(k >>> 0) % 101]; }
+  put(k, v) { if (this.get(k) >= 0) return false; this.chain(k).push([k, v]); return true; }
+  get(k) { const p = this.chain(k).find((e) => e[0] === k); return p ? p[1] : -1; }
+}
+const byId = (list, id) => list[new HashTable(list).get(id)];
+class MinHeap {
+  h = [];
+  less(x, y) { return (x.a - y.a || x.b - y.b || x.id - y.id) < 0; }
+  swap(i, j) { [this.h[i], this.h[j]] = [this.h[j], this.h[i]]; }
+  push(x) { let i = this.h.push(x) - 1; while (i > 0) { const p = (i - 1) >> 1; if (!this.less(this.h[i], this.h[p])) break; this.swap(i, p); i = p; } }
+  pop() {
+    if (!this.h.length) return null;
+    const top = this.h[0], last = this.h.pop();
+    if (this.h.length) {
+      this.h[0] = last;
+      for (let i = 0; ;) {
+        let m = i; for (const c of [2 * i + 1, 2 * i + 2]) if (c < this.h.length && this.less(this.h[c], this.h[m])) m = c;
+        if (m === i) break; this.swap(i, m); i = m;
+      }
+    }
+    return top;
+  }
+}
+const byPriority = (a, b) => b.priority - a.priority || a.time - b.time || a.id - b.id;
+const byPriorityOnly = (a, b) => b.priority - a.priority;
+const byTime = (a, b) => a.time - b.time || a.id - b.id;
+const byEta = (a, b) => a.eta - b.eta || a.id - b.id;
+const byActual = (a, b) => a.actual - b.actual || a.id - b.id;
+function mergeSort(a, cmp, tmp = new Array(a.length), lo = 0, hi = a.length) {
+  if (hi - lo < 2) return a;
+  const mid = (lo + hi) >> 1;
+  mergeSort(a, cmp, tmp, lo, mid); mergeSort(a, cmp, tmp, mid, hi);
+  let i = lo, j = mid, k = lo;
+  while (i < mid && j < hi) tmp[k++] = cmp(a[j], a[i]) < 0 ? a[j++] : a[i++];
+  while (i < mid) tmp[k++] = a[i++];
+  while (j < hi) tmp[k++] = a[j++];
+  for (k = lo; k < hi; k++) a[k] = tmp[k];
+  return a;
+}
+function partition3(a, lo, hi, cmp) {
+  const p = a[lo + Math.floor(Math.random() * (hi - lo + 1))];
+  let lt = lo, i = lo, gt = hi;
+  const sw = (x, y) => { const t = a[x]; a[x] = a[y]; a[y] = t; };
+  while (i <= gt) { const c = cmp(a[i], p); if (c < 0) sw(lt++, i++); else if (c > 0) sw(i, gt--); else i++; }
+  return [lt, gt];
+}
+function quickSort(a, cmp, lo = 0, hi = a.length - 1) {
+  if (lo >= hi) return a;
+  const [lt, gt] = partition3(a, lo, hi, cmp);
+  quickSort(a, cmp, lo, lt - 1); quickSort(a, cmp, gt + 1, hi);
+  return a;
+}
+function quickSelect(list, k, cmp) {
+  const a = [...list]; let lo = 0, hi = a.length - 1;
+  while (lo < hi) { const [lt, gt] = partition3(a, lo, hi, cmp); if (k < lt) hi = lt - 1; else if (k > gt) lo = gt + 1; else break; }
+  return a[k];
+}
+function knapsack(items, cap) {
+  const dp = [new Array(cap + 1).fill(0)];
+  items.forEach((it, i) => dp.push(dp[i].map((v, w) => (it.weight <= w ? Math.max(v, dp[i][w - it.weight] + it.utility) : v))));
+  const chosen = [], path = [];
+  for (let i = items.length, w = cap; i >= 0; i--) {
+    path[i] = w;
+    if (i && dp[i][w] !== dp[i - 1][w]) { chosen.unshift(i - 1); w -= items[i - 1].weight; }
+  }
+  return { dp, chosen, path };
+}
+function dijkstra(adj, src) {
+  const dist = adj.map(() => INF), prev = adj.map(() => -1), heap = new MinHeap();
+  dist[src] = 0; heap.push({ a: 0, b: 0, id: src });
+  for (let t; (t = heap.pop());) {
+    if (t.a > dist[t.id]) continue;
+    for (const [to, w] of adj[t.id]) if (t.a + w < dist[to]) { dist[to] = t.a + w; prev[to] = t.id; heap.push({ a: dist[to], b: 0, id: to }); }
+  }
+  return { dist, prev };
+}
+const trace = (prev, dst) => { const r = []; for (let v = dst; v !== -1; v = prev[v]) r.unshift(v); return r; };
+const shortest = (adj, s, t) => { const p = dijkstra(adj, s); return p.dist[t] >= INF ? [] : trace(p.prev, t); };
+function bfs(adj, s, t) {
+  const par = adj.map(() => -2), q = [s]; par[s] = -1;
+  for (let h = 0; h < q.length; h++) for (const [to] of adj[q[h]]) if (par[to] === -2) { par[to] = q[h]; q.push(to); }
+  return par[t] === -2 ? [] : trace(par, t);
+}
+function dfs(adj, u, seen = new Set(), order = []) { seen.add(u); order.push(u); for (const [to] of adj[u]) if (!seen.has(to)) dfs(adj, to, seen, order); return order; }
+const minutes = (adj, path) => path.slice(1).reduce((s, v, i) => s + adj[path[i]].find((e) => e[0] === v)[1], 0);
+
+/* ---------- Sample data ---------- */
+const setEdge = (adj, u, v, w) => { const e = adj[u].find((x) => x[0] === v); if (e) e[1] = w; else adj[u].push([v, w]); };
+const optimize = (a) => { a.loadout = knapsack(a.pool, a.cap).chosen; };
+function sample() {
+  const areas = "Tanta,El Mahalla,Kafr El Zayat,Mansoura,Damietta,Samannoud,Zefta,Talkha,Mit Ghamr,Faraskur,Kafr El Sheikh,Remote Village".split(",");
+  const adj = areas.map(() => []);
+  [[0,1,25],[0,2,20],[0,5,22],[0,10,30],[1,5,15],[1,2,30],[1,3,35],[2,6,18],[6,8,14],[8,3,20],[5,3,28],[3,7,8],[3,4,45],[9,4,15]]
+    .forEach(([u, v, w]) => { setEdge(adj, u, v, w); setEdge(adj, v, u, w); });
+  setEdge(adj, 7, 9, 35); setEdge(adj, 10, 7, 40);
+  const hosps = [["Tanta University", 0], ["El Mahalla General", 1], ["Mansoura University", 3], ["Damietta General", 4], ["Kafr El Zayat General", 2]]
+    .map(([n, loc], i) => ({ id: i + 1, name: n + " Hospital", loc }));
+  const catalog = [["Defibrillator",8,95],["Oxygen Cylinder",10,90],["Trauma Kit",6,80],["Suction Unit",5,55],["Spine Board",9,60],["ECG Monitor",7,65],["IV Fluid Set",4,50],["Splint Set",3,40],["Portable Ventilator",15,85],["Burn Dressing Kit",2,35]];
+  const ambs = [[0,45],[1,38],[2,50],[3,60],[4,30],[5,42]].map(([loc, cap], i) => {
+    const id = 101 + i;
+    const pool = catalog.map(([name, weight, utility], j) => ({ id: id * 100 + j + 1, name, weight, utility }))
+      .filter((e) => !(id === 105 && [5, 9].includes(e.id % 100)));
+    const a = { id, loc, cap, busy: id === 106, pool }; optimize(a); return a;
+  });
+  const reqs = [[5,0,5,2],[0,2,3,1],[7,3,4,3],[6,4,5,5],[4,5,2,4],[9,6,4,4],[8,8,3,3]]
+    .map(([loc, time, priority, hosp], i) => ({ id: i + 1, loc, time, priority, hosp, status: 0 }));
+  return { areas, adj, hosps, ambs, reqs, simTime: 0, log: [] };
+}
+
+/* ---------- Workflows ---------- */
+function dispatch(d) {
+  const heap = new MinHeap(), log = [];
+  d.reqs.filter((r) => r.status === 0).forEach((r) => heap.push({ a: -r.priority, b: r.time, id: r.id }));
+  let n = 0;
+  for (let item; (item = heap.pop());) {
+    const r = byId(d.reqs, item.id), h = byId(d.hosps, r.hosp);
+    log.push(`Request #${r.id} (P${r.priority}, t=${r.time}) at ${d.areas[r.loc]}`);
+    const free = d.ambs.filter((a) => !a.busy);
+    if (!free.length) { log.push("  No available ambulance. This and lower-priority requests stay pending."); break; }
+    let best = null, eta = INF;
+    for (const a of free) {
+      const t = dijkstra(d.adj, a.loc).dist[r.loc];
+      if (t >= INF) continue;
+      log.push(`  candidate ${a.id} at ${d.areas[a.loc]}: ${t} min`);
+      if (t < eta || (t === eta && a.id < best.id)) { best = a; eta = t; }
+    }
+    const toHosp = dijkstra(d.adj, r.loc).dist[h.loc];
+    if (!best || toHosp >= INF) { log.push("  Unreachable. Stays pending."); continue; }
+    Object.assign(r, { status: 1, amb: best.id, start: best.loc, assignTime: Math.max(d.simTime, r.time), eta, toHosp });
+    best.busy = true; n++;
+    log.push(`  Assigned ambulance ${best.id}: ETA ${eta} min, then ${toHosp} min to ${h.name}`);
+  }
+  log.push(`Round finished: ${n} assigned, ${d.reqs.filter((r) => r.status === 0).length} pending.`);
+  d.log = log;
+}
+function complete(d, id) {
+  const r = byId(d.reqs, id), a = byId(d.ambs, r.amb);
+  r.status = 2; r.actual = r.assignTime - r.time + r.eta;
+  d.simTime = Math.max(d.simTime, r.assignTime + r.eta + r.toHosp);
+  a.busy = false; a.loc = byId(d.hosps, r.hosp).loc;
+}
+
+/* ---------- UI helpers ---------- */
+const PR = ["", "Minor", "Low", "Medium", "High", "Critical"], ST = ["Pending", "Assigned", "Completed"];
+const tone = { red: "bg-red-500/20 text-red-300", amber: "bg-amber-500/20 text-amber-300", green: "bg-emerald-500/20 text-emerald-300", cyan: "bg-cyan-500/20 text-cyan-300" };
+const Badge = ({ c, children }) => <span className={`px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${tone[c]}`}>{children}</span>;
+const Card = ({ title, children }) => <section className="bg-slate-900 border border-slate-800 rounded-lg p-4 min-w-0"><h2 className="font-semibold mb-3">{title}</h2>{children}</section>;
+const field = "bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-sm w-full";
+const Btn = ({ className = "", ...p }) => <button className={`bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white rounded px-3 py-1.5 text-sm ${className}`} {...p} />;
+const Sel = ({ label, v, set, opts }) => <label className="text-xs text-slate-400 block">{label}<select className={field} value={v} onChange={(e) => set(+e.target.value)}>{opts.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>;
+const Inp = ({ label, v, set, type = "number" }) => <label className="text-xs text-slate-400 block">{label}<input className={field} type={type} value={v} onChange={(e) => set(e.target.value)} /></label>;
+const Table = ({ head, rows }) => <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="text-slate-400"><tr>{head.map((h) => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => <tr key={i} className="border-t border-slate-800">{r.map((c, j) => <td key={j} className="p-2">{c}</td>)}</tr>)}</tbody></table>{!rows.length && <p className="text-sm text-slate-500 p-2">Nothing to show yet.</p>}</div>;
+const areaOpts = (d) => d.areas.map((n, i) => [i, n]);
+const int = (s, lo) => Number.isInteger(+s) && s !== "" && +s >= lo;
+
+/* ---------- Tabs ---------- */
+function Command({ d, act }) {
+  const [f, setF] = useState({ loc: 0, time: 0, priority: 3, hosp: 1 }), [view, setView] = useState(null);
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const register = () => act((x) => {
+    if (!int(f.time, 0)) return "Report time must be a whole number, 0 or more.";
+    x.reqs.push({ ...f, time: +f.time, id: x.reqs.length + 1, status: 0 });
+  });
+  const r = view && byId(d.reqs, view);
+  return <div className="grid lg:grid-cols-3 gap-4">
+    <Card title="Register emergency"><div className="space-y-2">
+      <Sel label="Incident area" v={f.loc} set={set("loc")} opts={areaOpts(d)} />
+      <Inp label="Report time (min)" v={f.time} set={set("time")} />
+      <Sel label="Priority" v={f.priority} set={set("priority")} opts={[1,2,3,4,5].map((p) => [p, `${p} ${PR[p]}`])} />
+      <Sel label="Destination hospital" v={f.hosp} set={set("hosp")} opts={d.hosps.map((h) => [h.id, h.name])} />
+      <Btn onClick={register} className="w-full">Register emergency</Btn>
+    </div></Card>
+    <div className="lg:col-span-2 min-w-0"><Card title="Dispatch execution log">
+      <Btn className="!bg-red-600 mb-3" onClick={() => act(dispatch)}>Dispatch pending</Btn>
+      <pre className="bg-slate-950 rounded p-3 text-xs h-64 overflow-auto whitespace-pre-wrap">{d.log.join("\n") || "Press Dispatch pending to assign ambulances."}</pre>
+    </Card></div>
+    <div className="lg:col-span-3 min-w-0"><Card title="Requests">
+      <Table head={["ID","Priority","t","Incident","Hospital","Status","Amb","ETA","Actual","Actions"]} rows={d.reqs.map((q) => [
+        q.id, <Badge c={q.priority === 5 ? "red" : q.priority === 4 ? "amber" : "cyan"}>{q.priority} {PR[q.priority]}</Badge>, q.time, d.areas[q.loc], byId(d.hosps, q.hosp).name,
+        <Badge c={["amber","cyan","green"][q.status]}>{ST[q.status]}</Badge>, q.amb ?? "-", q.eta ?? "-", q.actual ?? "-",
+        <div className="flex gap-2">{q.status === 1 && <Btn onClick={() => act((x) => complete(x, q.id))}>Complete</Btn>}<button className="underline text-cyan-300 whitespace-nowrap" onClick={() => setView(q.id)}>View route details</button></div>,
+      ])} />
+    </Card></div>
+    {r && <div className="fixed inset-0 bg-black/70 z-20 flex items-center justify-center p-4"><div className="bg-slate-900 border border-slate-700 rounded-lg p-5 max-w-lg w-full text-sm space-y-3">
+      <div className="flex justify-between"><b>Request #{r.id}: {PR[r.priority]} at {d.areas[r.loc]}</b><button aria-label="Close" onClick={() => setView(null)}><X size={18} /></button></div>
+      {r.status === 0 ? <p>Not assigned yet.</p> : <>
+        <p>Ambulance {r.amb}, dispatched at t={r.assignTime}</p>
+        {[["Ambulance to incident", r.start, r.loc, r.eta], ["Incident to hospital", r.loc, byId(d.hosps, r.hosp).loc, r.toHosp]].map(([t, s, e, m]) =>
+          <p key={t}><span className="text-slate-400">{t} ({m} min)</span><br />{shortest(d.adj, s, e).map((i) => d.areas[i]).join(" → ")}</p>)}
+      </>}
+    </div></div>}
+  </div>;
+}
+
+const POS = [[170,330],[300,240],[80,410],[500,250],[600,50],[400,310],[260,450],[450,170],[450,430],[560,130],[140,130],[70,50]];
+const pos = (i) => POS[i] || [40 + ((i - 12) % 8) * 85, 505];
+function Network({ d, act }) {
+  const [mode, setMode] = useState("Dijkstra"), [from, setFrom] = useState(0), [to, setTo] = useState(4);
+  const [name, setName] = useState(""), [rd, setRd] = useState({ u: 0, v: 11, w: 10, two: 1 });
+  const path = mode === "Dijkstra" ? shortest(d.adj, from, to) : mode === "BFS" ? bfs(d.adj, from, to) : [];
+  const order = mode === "DFS" ? dfs(d.adj, from) : [];
+  const hot = new Set(path.slice(1).flatMap((v, i) => [`${path[i]}-${v}`]));
+  const names = (l) => l.map((i) => d.areas[i]).join(" → ");
+  return <div className="grid lg:grid-cols-3 gap-4">
+    <div className="lg:col-span-2 min-w-0"><Card title="Delta road network (minutes)"><div className="overflow-x-auto">
+      <svg viewBox="0 0 660 540" className="w-full" style={{ minWidth: 520 }}>
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="28" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#94a3b8" /></marker></defs>
+        {d.adj.flatMap((es, u) => es.map(([v, w]) => {
+          const two = d.adj[v].some((e) => e[0] === u && e[1] === w), on = hot.has(`${u}-${v}`);
+          if (two && u > v && !on) return null;
+          const [x1, y1] = pos(u), [x2, y2] = pos(v);
+          return <g key={`${u}-${v}`}><line x1={x1} y1={y1} x2={x2} y2={y2} stroke={on ? "#22d3ee" : "#475569"} strokeWidth={on ? 5 : 1.5} markerEnd={two ? undefined : "url(#arr)"} />
+            <text x={x1 + (x2 - x1) * (two ? 0.5 : 0.4)} y={y1 + (y2 - y1) * (two ? 0.5 : 0.4) - 3} fill="#e2e8f0" fontSize="12" textAnchor="middle">{w}</text></g>;
+        }))}
+        {d.areas.map((n, i) => {
+          const [x, y] = pos(i), k = order.indexOf(i), a = d.ambs.filter((m) => m.loc === i);
+          return <g key={n} textAnchor="middle" fontSize="11">
+            <circle cx={x} cy={y} r="15" fill={k >= 0 || path.includes(i) ? "#0891b2" : "#1e293b"} stroke="#94a3b8" />
+            <text x={x} y={y + 4} fill="#fff">{k >= 0 ? k + 1 : i}</text>
+            {d.hosps.some((h) => h.loc === i) && <g><rect x={x + 10} y={y - 24} width="14" height="14" rx="2" fill="#fff" /><text x={x + 17} y={y - 13} fill="#dc2626" fontWeight="bold">H</text></g>}
+            <text x={x} y={y + 28} fill="#f1f5f9">{n}</text>
+            {a.map((m, j) => <text key={m.id} x={x - 30} y={y - 10 + j * 13} fill={m.busy ? "#f87171" : "#34d399"}>🚑{m.id}</text>)}
+          </g>;
+        })}
+      </svg></div></Card></div>
+    <div className="space-y-4">
+      <Card title="Algorithm explorer"><div className="space-y-2">
+        <div className="flex gap-1">{["Dijkstra","BFS","DFS"].map((m) => <Btn key={m} className={mode === m ? "" : "!bg-slate-700"} onClick={() => setMode(m)}>{m}</Btn>)}</div>
+        <Sel label={mode === "DFS" ? "Start" : "From"} v={from} set={setFrom} opts={areaOpts(d)} />
+        {mode !== "DFS" && <Sel label="To" v={to} set={setTo} opts={areaOpts(d)} />}
+        <p className="text-sm">{mode === "DFS" ? <>Visit order: {names(order)}<br /><span className="text-red-300">Unreachable: {d.areas.filter((_, i) => !order.includes(i)).join(", ") || "none"}</span></>
+          : !path.length ? <span className="text-red-300">{d.areas[to]} is unreachable from {d.areas[from]}.</span>
+          : <>{mode === "BFS" && `${path.length - 1} roads, `}{minutes(d.adj, path)} min: {names(path)}</>}</p>
+      </div></Card>
+      <Card title="Network editor"><div className="space-y-2">
+        <Inp label="New area name" type="text" v={name} set={setName} />
+        <Btn onClick={() => act((x) => { const n = name.trim(); if (!n || x.areas.includes(n)) return "Area name is empty or already used."; x.areas.push(n); x.adj.push([]); setName(""); })}>Add area</Btn>
+        <Sel label="Road from" v={rd.u} set={(u) => setRd({ ...rd, u })} opts={areaOpts(d)} />
+        <Sel label="Road to" v={rd.v} set={(v) => setRd({ ...rd, v })} opts={areaOpts(d)} />
+        <Inp label="Minutes" v={rd.w} set={(w) => setRd({ ...rd, w })} />
+        <Sel label="Direction" v={rd.two} set={(two) => setRd({ ...rd, two })} opts={[[1,"Two-way"],[0,"One-way"]]} />
+        <Btn onClick={() => act((x) => { if (rd.u === rd.v || !int(rd.w, 0)) return "Pick two different areas and non-negative whole minutes."; setEdge(x.adj, rd.u, rd.v, +rd.w); if (rd.two) setEdge(x.adj, rd.v, rd.u, +rd.w); })}>Save road</Btn>
+      </div></Card>
+    </div>
+  </div>;
+}
+
+function Fleet({ d, act }) {
+  const [sel, setSel] = useState(105), [table, setTable] = useState(false);
+  const [na, setNa] = useState({ id: 107, loc: 0, cap: 40 }), [ne, setNe] = useState({ id: "", name: "", weight: "", utility: "" });
+  const a = byId(d.ambs, sel), k = knapsack(a.pool, a.cap);
+  const sum = (m, key) => m.loadout.reduce((s, i) => s + m.pool[i][key], 0);
+  const addAmb = () => act((x) => {
+    if (!int(na.id, 1) || !int(na.cap, 0) || na.cap > 1000 || byId(x.ambs, +na.id)) return "Use a new positive ID and a capacity from 0 to 1000 kg.";
+    x.ambs.push({ id: +na.id, loc: na.loc, cap: +na.cap, busy: false, pool: [], loadout: [] });
+  });
+  const addEq = () => act((x) => {
+    if (!int(ne.id, 1) || !ne.name.trim() || !int(ne.weight, 1) || !int(ne.utility, 0)) return "Enter a positive ID and weight, a name, and a utility of 0 or more.";
+    if (x.ambs.some((m) => m.pool.some((e) => e.id === +ne.id))) return `Equipment ID ${ne.id} is already used.`;
+    const m = byId(x.ambs, sel);
+    m.pool.push({ id: +ne.id, name: ne.name.trim(), weight: +ne.weight, utility: +ne.utility }); m.loadout = [];
+  });
+  return <div className="space-y-4">
+    <Card title="Ambulances"><Table head={["ID","Location","Status","Capacity","Items","Weight","Utility"]} rows={d.ambs.map((m) => {
+      const serving = d.reqs.some((r) => r.status === 1 && r.amb === m.id);
+      return [m.id,
+        <select className={field} disabled={serving} value={m.loc} onChange={(e) => act((x) => { byId(x.ambs, m.id).loc = +e.target.value; })}>{d.areas.map((n, i) => <option key={n} value={i}>{n}</option>)}</select>,
+        <button disabled={serving} title={serving ? "Complete its request first" : "Toggle status"} onClick={() => act((x) => { const t = byId(x.ambs, m.id); t.busy = !t.busy; })}><Badge c={m.busy ? "red" : "green"}>{m.busy ? "Busy" : "Available"}</Badge></button>,
+        `${m.cap} kg`, m.loadout.length, `${sum(m, "weight")} kg`, sum(m, "utility")];
+    })} /></Card>
+    <Card title="0/1 knapsack optimizer">
+      <div className="flex flex-wrap gap-2 items-end mb-2">
+        <div className="w-40"><Sel label="Ambulance" v={sel} set={setSel} opts={d.ambs.map((m) => [m.id, `${m.id} (${m.cap} kg)`])} /></div>
+        <Btn onClick={() => act((x) => optimize(byId(x.ambs, sel)))}>Run knapsack</Btn>
+        <Btn className="!bg-slate-700" onClick={() => setTable(!table)}>{table ? "Hide" : "Show"} DP table</Btn>
+      </div>
+      <Table head={["ID","Item","kg","Utility","Loaded"]} rows={a.pool.map((e, i) => [e.id, e.name, e.weight, e.utility, a.loadout.includes(i) ? <Badge c="green">Chosen</Badge> : <Badge c="amber">Left out</Badge>])} />
+      {table && <div className="overflow-auto max-h-96 mt-3"><table className="text-xs text-center border-collapse">
+        <thead><tr><th className="p-1">item \ kg</th>{k.dp[0].map((_, w) => <th key={w} className="p-1">{w}</th>)}</tr></thead>
+        <tbody>{k.dp.map((row, i) => <tr key={i}><th className="p-1 text-left whitespace-nowrap">{i ? a.pool[i - 1].name : "(no items)"}</th>{row.map((v, w) => <td key={w} className={`p-1 border border-slate-800 ${k.path[i] === w ? "bg-cyan-600 font-bold" : ""}`}>{v}</td>)}</tr>)}</tbody>
+      </table></div>}
+    </Card>
+    <div className="grid md:grid-cols-2 gap-4">
+      <Card title="Add ambulance"><div className="space-y-2"><Inp label="ID" v={na.id} set={(id) => setNa({ ...na, id })} /><Sel label="Location" v={na.loc} set={(loc) => setNa({ ...na, loc })} opts={areaOpts(d)} /><Inp label="Capacity (kg)" v={na.cap} set={(cap) => setNa({ ...na, cap })} /><Btn onClick={addAmb}>Add ambulance</Btn></div></Card>
+      <Card title={`Add equipment to ambulance ${sel}`}><div className="space-y-2">{["id","name","weight","utility"].map((key) => <Inp key={key} label={key === "id" ? "Item ID (unique system-wide)" : key} type={key === "name" ? "text" : "number"} v={ne[key]} set={(v) => setNe({ ...ne, [key]: v })} />)}<Btn onClick={addEq}>Add equipment</Btn></div></Card>
+    </div>
+  </div>;
+}
+
+function Hospitals({ d, act }) {
+  const [f, setF] = useState({ id: 6, name: "", loc: 0 });
+  return <div className="grid lg:grid-cols-3 gap-4">
+    <div className="lg:col-span-2 min-w-0"><Card title="Hospital directory"><Table head={["ID","Name","Location"]} rows={d.hosps.map((h) => [h.id, h.name, d.areas[h.loc]])} /></Card></div>
+    <Card title="Add hospital"><div className="space-y-2">
+      <Inp label="ID" v={f.id} set={(id) => setF({ ...f, id })} /><Inp label="Name" type="text" v={f.name} set={(name) => setF({ ...f, name })} />
+      <Sel label="Location" v={f.loc} set={(loc) => setF({ ...f, loc })} opts={areaOpts(d)} />
+      <Btn onClick={() => act((x) => { if (!int(f.id, 1) || !f.name.trim() || byId(x.hosps, +f.id)) return "Use a new positive ID and a name."; x.hosps.push({ id: +f.id, name: f.name.trim(), loc: f.loc }); })}>Add hospital</Btn>
+    </div></Card>
+  </div>;
+}
+
+function benchmark() {
+  const out = [];
+  for (const [n, reps] of [[100, 200], [1000, 50], [10000, 10]])
+    ["Random", "Already sorted", "Duplicate-heavy"].forEach((kind, t) => {
+      const base = Array.from({ length: n }, (_, i) => ({ id: i, priority: 1 + Math.floor(Math.random() * 5), time: t === 1 ? i : Math.floor(Math.random() * 1e6) }));
+      const cmp = t === 2 ? byPriorityOnly : byTime;
+      const run = (sort) => {
+        const copies = Array.from({ length: reps }, () => [...base]);
+        const s = performance.now(); copies.forEach((c) => sort(c, cmp)); const ms = (performance.now() - s) / reps;
+        const c = copies[0], ok = new Set(c.map((x) => x.id)).size === n && c.every((x, i) => !i || cmp(c[i - 1], x) <= 0);
+        return { ms, ok };
+      };
+      const m = run(mergeSort), q = run(quickSort);
+      out.push({ n, kind, merge: m.ms, quick: q.ms, ok: m.ok && q.ok });
+    });
+  return out;
+}
+function Analytics({ d }) {
+  const [crit, setCrit] = useState(0), [alg, setAlg] = useState(0), [k, setK] = useState(3), [bench, setBench] = useState([]), [busy, setBusy] = useState(false);
+  const list = d.reqs.filter((r) => crit !== 2 || r.eta !== undefined);
+  const sorted = (alg ? quickSort : mergeSort)([...list], [byPriority, byTime, byEta][crit]);
+  const kth = int(k, 1) && +k <= d.reqs.length ? quickSelect(d.reqs, k - 1, byPriority) : null;
+  const done = d.reqs.filter((r) => r.status === 2), n = done.length;
+  const at = (i) => quickSelect(done, i, byActual).actual;
+  const median = n ? ((n % 2 ? at(n >> 1) : (at(n / 2) + at(n / 2 - 1)) / 2)).toFixed(1) : null;
+  const max = Math.max(0.001, ...bench.flatMap((b) => [b.merge, b.quick]));
+  return <div className="grid lg:grid-cols-2 gap-4">
+    <Card title="Request sorter"><div className="grid grid-cols-2 gap-2"><Sel label="Sort by" v={crit} set={setCrit} opts={[[0,"Priority"],[1,"Report time"],[2,"Estimated response (ETA)"]]} /><Sel label="Algorithm" v={alg} set={setAlg} opts={[[0,"Merge Sort"],[1,"3-way randomized QuickSort"]]} /></div>
+      <Table head={["ID","Priority","t","ETA","Status"]} rows={sorted.map((r) => [r.id, PR[r.priority], r.time, r.eta ?? "-", ST[r.status]])} /></Card>
+    <div className="space-y-4 min-w-0">
+      <Card title="Quickselect"><Inp label="k-th most urgent request" v={k} set={setK} />
+        <p className="text-sm mt-2">{kth ? `Request #${kth.id}: ${PR[kth.priority]}, ${d.areas[kth.loc]}, t=${kth.time}` : `k must be between 1 and ${d.reqs.length}.`}</p>
+        <p className="text-sm mt-2">Median actual response: {median ? `${median} min over ${n} completed` : "complete a request to see it"}</p></Card>
+      <Card title="Ambulance performance"><Table head={["Ambulance","Completed","Average (min)"]} rows={d.ambs.map((a) => { const m = done.filter((r) => r.amb === a.id); return [a.id, m.length, m.length ? (m.reduce((s, r) => s + r.actual, 0) / m.length).toFixed(1) : "-"]; })} /></Card>
+    </div>
+    <div className="lg:col-span-2 min-w-0"><Card title="Live sorting benchmark">
+      <Btn disabled={busy} onClick={() => { setBusy(true); setTimeout(() => { setBench(benchmark()); setBusy(false); }, 50); }}>{busy ? "Running…" : "Run benchmark"}</Btn>
+      <Table head={["Size","Input","Merge ms","Quick ms","Valid"]} rows={bench.map((b) => [b.n, b.kind, b.merge.toFixed(3), b.quick.toFixed(3), b.ok ? "Yes" : "No"])} />
+      {bench.length > 0 && <div className="mt-3 space-y-2 text-xs"><p><span className="text-cyan-300">■ Merge Sort</span> <span className="text-amber-300 ml-3">■ QuickSort</span> (square-root scale, so small sizes stay visible)</p>
+        {bench.map((b) => <div key={b.n + b.kind} className="flex items-center gap-2"><span className="w-36 shrink-0">{b.n} {b.kind}</span><div className="flex-1 space-y-0.5">{[["merge","bg-cyan-500"],["quick","bg-amber-400"]].map(([key, c]) => <div key={key} title={`${b[key].toFixed(3)} ms`} className={`h-2 rounded ${c}`} style={{ width: `${Math.sqrt(b[key] / max) * 100}%` }} />)}</div></div>)}
+      </div>}
+    </Card></div>
+  </div>;
+}
+
+/* ---------- App ---------- */
+const TABS = [["Command & Dispatch", Siren, Command], ["Road Network", MapIcon, Network], ["Ambulances & Knapsack", Ambulance, Fleet], ["Hospitals & Equipment", Hospital, Hospitals], ["Analytics & Benchmark", BarChart3, Analytics]];
+function App() {
+  const [d, setD] = useState(sample), [tab, setTab] = useState(0), [error, setError] = useState(""), [version, setVersion] = useState(0);
+  const act = (fn) => { const x = structuredClone(d); const e = fn(x); setError(e || ""); if (!e) setD(x); };
+  const View = TABS[tab][2];
+  const count = (s) => d.reqs.filter((r) => r.status === s).length;
+  return <div className="min-h-screen bg-slate-950 text-slate-100 p-3 md:p-5 space-y-4">
+    <header className="flex flex-wrap items-center gap-3 border-b-2 border-red-600 pb-3">
+      <Siren className="text-red-500" /><h1 className="text-lg md:text-xl font-bold mr-auto">Smart Emergency Response & Ambulance Dispatch</h1>
+      <span className="text-2xl font-bold text-cyan-300 tabular-nums">t = {d.simTime} min</span>
+      <Badge c="amber">Pending {count(0)}</Badge><Badge c="cyan">Assigned {count(1)}</Badge><Badge c="green">Completed {count(2)}</Badge><Badge c="green">Available ambulances {d.ambs.filter((a) => !a.busy).length}</Badge>
+      <Btn className="!bg-slate-700 flex items-center gap-1" onClick={() => { setD(sample()); setError(""); setVersion(version + 1); }}><RotateCcw size={14} />Reset Sample Data</Btn>
+    </header>
+    <nav className="flex flex-wrap gap-1">{TABS.map(([name, Icon], i) => <button key={name} onClick={() => { setTab(i); setError(""); }} className={`flex items-center gap-2 px-3 py-2 rounded text-sm ${tab === i ? "bg-cyan-600" : "bg-slate-900 hover:bg-slate-800"}`}><Icon size={16} />{name}</button>)}</nav>
+    {error && <p role="alert" className="bg-red-500/20 text-red-200 rounded p-2 text-sm">{error}</p>}
+    <View key={`${tab}-${version}`} d={d} act={act} />
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
